@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(SkyrimCPUOptimizations VERSION 1.0.0 LANGUAGES CXX)
+project(SkyrimCPUOptimizations VERSION 1.0.1 LANGUAGES CXX)
 
 option(SCO_BUILD_TESTS "Build automated C++ unit and real-binary matcher tests" ON)
 

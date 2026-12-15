@@ -29,7 +29,11 @@ namespace sco::scene
         const char* failReason = nullptr;
     };
 
+    using IsInvalidXformFn = std::uint8_t (*)(const float* xform);
+
     float* NiTransformMulSSE(const float* a, float* out, const float* b) noexcept;
+    void UpdateWorldDataCore(
+        void* self, void* updateData, std::uint32_t curFrame, IsInvalidXformFn isInvalid);
 
     UpdateWorldDataMatch FindAndVerifyUpdateWorldData(const match::PeImageView& img);
     TransformMulMatch FindAndVerifyTransformMul(const match::PeImageView& img);

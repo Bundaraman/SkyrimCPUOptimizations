@@ -114,6 +114,6 @@ namespace sco::skse
                (runtimeVersion >= kRuntime_1_6_0 && runtimeVersion < kRuntime_1_8_0);
     }
 
-    inline constexpr std::uint32_t kPluginVersion = MakePluginVersion(1, 0, 0, 0);
-    inline constexpr const char* kPluginVersionString = "1.0.0";
+    inline constexpr std::uint32_t kPluginVersion = MakePluginVersion(1, 0, 1, 0);
+    inline constexpr const char* kPluginVersionString = "1.0.1";
 }  // namespace sco::skse

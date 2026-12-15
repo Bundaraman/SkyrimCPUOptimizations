@@ -800,6 +800,120 @@ namespace
         RtlDeleteFunctionTable(block.rtFunc);
         VirtualFree(page, 0, MEM_RELEASE);
     }
+
+    // ---- NiAVObject::UpdateWorldData collision forwarding & NaN regression tests ----
+    struct CollisionUpdateTrace
+    {
+        int calls = 0;
+        void* gotCollision = nullptr;
+        void* gotUpdateData = nullptr;
+        std::uint32_t observedFlags = 0;
+    };
+    CollisionUpdateTrace g_colTrace{};
+
+    void FakeCollisionUpdateWorldData(void* collision, void* updateData)
+    {
+        ++g_colTrace.calls;
+        g_colTrace.gotCollision = collision;
+        g_colTrace.gotUpdateData = updateData;
+        if (updateData) {
+            std::memcpy(&g_colTrace.observedFlags, static_cast<const std::uint8_t*>(updateData) + 4, 4);
+        }
+    }
+
+    int g_isInvalidCalls = 0;
+    std::uint8_t FakeIsInvalidXform(const float* xform)
+    {
+        ++g_isInvalidCalls;
+        return (std::isnan(xform[0]) || xform[0] == 1.0f) ? 1u : 0u;
+    }
+
+    void TestUpdateWorldDataCore()
+    {
+        // 1. Collision object path MUST forward both (collision, updateData) to vtable[0x130 / 8].
+        void* colVtbl[0x140 / 8]{};
+        colVtbl[0x130 / 8] = reinterpret_cast<void*>(&FakeCollisionUpdateWorldData);
+        struct FakeCollisionObj
+        {
+            void** vtbl = nullptr;
+            std::uint8_t pad[0x20]{};
+        } colObj{ colVtbl, {} };
+
+        struct FakeUpdateData
+        {
+            float time = 0.0f;
+            std::uint32_t flags = 0;
+        } upd{};
+
+        std::uint8_t node[0x120]{};
+        void* colPtr = &colObj;
+        std::memcpy(node + 0x40, &colPtr, sizeof(colPtr));
+        const std::uint32_t initFrame = 5u;
+        std::memcpy(node + 0x104, &initFrame, 4);
+
+        // Bit 13 clear -> collision callback must observe exact updateData pointer and bit 13 == 0.
+        upd.flags = 0u;
+        g_colTrace = {};
+        sco::scene::UpdateWorldDataCore(node, &upd, 5u, &FakeIsInvalidXform);
+        EXPECT(g_colTrace.calls == 1);
+        EXPECT(g_colTrace.gotCollision == &colObj);
+        EXPECT(g_colTrace.gotUpdateData == &upd);
+        EXPECT(((g_colTrace.observedFlags >> 13) & 1u) == 0u);
+
+        // Bit 13 set + frame advance -> prev updated, and callback observes exact updateData with bit 13 == 1.
+        upd.flags = (1u << 13);
+        const float worldPos = 42.5f;
+        std::memcpy(node + 0x7C, &worldPos, 4);
+        g_colTrace = {};
+        sco::scene::UpdateWorldDataCore(node, &upd, 6u, &FakeIsInvalidXform);
+        EXPECT(g_colTrace.calls == 1);
+        EXPECT(g_colTrace.gotCollision == &colObj);
+        EXPECT(g_colTrace.gotUpdateData == &upd);
+        EXPECT(((g_colTrace.observedFlags >> 13) & 1u) == 1u);
+        float prev0 = 0.0f;
+        std::memcpy(&prev0, node + 0xB0, 4);
+        EXPECT(prev0 == worldPos);
+
+        // 2. Non-collision path with prev[0] == NaN must invoke IsInvalid and copy world -> prev.
+        std::uint8_t parent[0x120]{};
+        std::uint8_t child[0x120]{};
+        auto setIdentity = [](std::uint8_t* p, std::size_t off, float tx, float ty, float tz, float sc) {
+            float m[13] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, tx, ty, tz, sc };
+            std::memcpy(p + off, m, sizeof(m));
+        };
+        setIdentity(parent, 0x7C, 10.0f, 20.0f, 30.0f, 2.0f);
+        setIdentity(child, 0x48, 1.0f, 2.0f, 3.0f, 1.5f);
+        void* parentPtr = parent;
+        std::memcpy(child + 0x30, &parentPtr, sizeof(parentPtr));
+        const std::uint32_t sameFrame = 10u;
+        std::memcpy(child + 0x104, &sameFrame, 4);
+        const float nanVal = std::numeric_limits<float>::quiet_NaN();
+        std::memcpy(child + 0xB0, &nanVal, 4);
+        upd.flags = 0u;
+        g_isInvalidCalls = 0;
+
+        sco::scene::UpdateWorldDataCore(child, &upd, 10u, &FakeIsInvalidXform);
+        EXPECT(g_isInvalidCalls == 1);
+        float childWorld[13]{};
+        float childPrev[13]{};
+        std::memcpy(childWorld, child + 0x7C, sizeof(childWorld));
+        std::memcpy(childPrev, child + 0xB0, sizeof(childPrev));
+        EXPECT(std::fabs(childWorld[9] - 12.0f) < 1e-4f &&
+               std::fabs(childWorld[10] - 24.0f) < 1e-4f &&
+               std::fabs(childWorld[11] - 36.0f) < 1e-4f);
+        EXPECT(std::fabs(childWorld[12] - 3.0f) < 1e-4f);
+        EXPECT(std::fabs(childPrev[9] - 12.0f) < 1e-4f && std::fabs(childPrev[12] - 3.0f) < 1e-4f);
+
+        // 3. Bit 0x40 at +0x109 clears the flag and copies world -> prev even with collision present.
+        node[0x109] = 0x40u;
+        const float updatedWorld = 99.0f;
+        std::memcpy(node + 0x7C, &updatedWorld, 4);
+        upd.flags = 0u;
+        sco::scene::UpdateWorldDataCore(node, &upd, 6u, &FakeIsInvalidXform);
+        EXPECT((node[0x109] & 0x40u) == 0u);
+        std::memcpy(&prev0, node + 0xB0, 4);
+        EXPECT(prev0 == updatedWorld);
+    }
 }  // namespace
 
 int main()
@@ -807,6 +921,7 @@ int main()
     TestAuditSampler();
     TestX64Decoder();
     TestNiTransformMulSSE();
+    TestUpdateWorldDataCore();
     TestBSLightFastAttach();
     TestOcclusionPlaneCache();
     TestShaderLookupCache();

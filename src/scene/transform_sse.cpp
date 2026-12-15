@@ -13,8 +13,6 @@ namespace sco::scene
 {
     namespace
     {
-        using IsInvalidXformFn = std::uint8_t (*)(const float* xform);
-
         const std::uint32_t* g_renderFrameCounter = nullptr;
         IsInvalidXformFn g_niXformIsInvalid = nullptr;
 
@@ -62,45 +60,7 @@ namespace sco::scene
 
         void Hook_NiAVObject_UpdateWorldData(void* self, void* updateData)
         {
-            auto* sb = static_cast<std::uint8_t*>(self);
-            auto* world = reinterpret_cast<float*>(sb + 0x7C);
-            auto* prev = reinterpret_cast<float*>(sb + 0xB0);
-            const std::uint32_t curFrame = *g_renderFrameCounter;
-
-            if (*reinterpret_cast<const std::uint32_t*>(sb + 0x104) < curFrame ||
-                curFrame == 0 ||
-                ((*reinterpret_cast<const std::uint32_t*>(static_cast<const std::uint8_t*>(updateData) + 4) >> 1) & 1u) != 0) {
-                *reinterpret_cast<std::uint32_t*>(sb + 0x104) = curFrame;
-                CopyTransform52(prev, world);
-            }
-
-            void* collision = *reinterpret_cast<void**>(sb + 0x40);
-            if (!collision) {
-                void* parent = *reinterpret_cast<void**>(sb + 0x30);
-                if (!parent) {
-                    CopyTransform52(world, reinterpret_cast<const float*>(sb + 0x48));
-                } else {
-                    const auto* parentWorld = reinterpret_cast<const float*>(
-                        static_cast<const std::uint8_t*>(parent) + 0x7C);
-                    if (((*reinterpret_cast<const std::uint32_t*>(sb + 0xF4) >> 9) & 1u) == 0) {
-                        NiTransformMulSSE(parentWorld, world, reinterpret_cast<const float*>(sb + 0x48));
-                    } else {
-                        CopyTransform52(world, parentWorld);
-                    }
-                }
-                if (prev[0] == 1.0f && g_niXformIsInvalid(prev)) {
-                    CopyTransform52(prev, world);
-                }
-            } else {
-                auto** cvt = *reinterpret_cast<void***>(collision);
-                using ColFn = void (*)(void*);
-                reinterpret_cast<ColFn>(cvt[0x130 / 8])(collision);
-            }
-
-            if (sb[0x109] & 0x40u) {
-                sb[0x109] &= static_cast<std::uint8_t>(~0x40u);
-                CopyTransform52(prev, world);
-            }
+            UpdateWorldDataCore(self, updateData, *g_renderFrameCounter, g_niXformIsInvalid);
         }
 
         bool VerifyTransformMulBody(const match::PeImageView& img, std::uintptr_t mulRva) noexcept
@@ -142,6 +102,51 @@ namespace sco::scene
         const __m128 sA = _mm_shuffle_ps(aT, aT, 0xFF);
         _mm_storeu_ps(out + 9, _mm_blend_ps(_mm_add_ps(_mm_mul_ps(rotT, sA), aT), _mm_mul_ps(sA, bt), 0x8));
         return out;
+    }
+
+    void UpdateWorldDataCore(
+        void* self, void* updateData, std::uint32_t curFrame, IsInvalidXformFn isInvalid)
+    {
+        auto* sb = static_cast<std::uint8_t*>(self);
+        auto* world = reinterpret_cast<float*>(sb + 0x7C);
+        auto* prev = reinterpret_cast<float*>(sb + 0xB0);
+
+        if (*reinterpret_cast<const std::uint32_t*>(sb + 0x104) < curFrame ||
+            curFrame == 0 ||
+            ((*reinterpret_cast<const std::uint32_t*>(static_cast<const std::uint8_t*>(updateData) + 4) >> 1) & 1u) != 0) {
+            *reinterpret_cast<std::uint32_t*>(sb + 0x104) = curFrame;
+            CopyTransform52(prev, world);
+        }
+
+        void* collision = *reinterpret_cast<void**>(sb + 0x40);
+        if (!collision) {
+            void* parent = *reinterpret_cast<void**>(sb + 0x30);
+            if (!parent) {
+                CopyTransform52(world, reinterpret_cast<const float*>(sb + 0x48));
+            } else {
+                const auto* parentWorld = reinterpret_cast<const float*>(
+                    static_cast<const std::uint8_t*>(parent) + 0x7C);
+                if (((*reinterpret_cast<const std::uint32_t*>(sb + 0xF4) >> 9) & 1u) == 0) {
+                    NiTransformMulSSE(parentWorld, world, reinterpret_cast<const float*>(sb + 0x48));
+                } else {
+                    CopyTransform52(world, parentWorld);
+                }
+            }
+            // Match vanilla ucomiss/jne check so both identity (1.0f) and NaN reach IsInvalid without calling _fdclass.
+            const float p0 = prev[0];
+            if ((p0 == 1.0f || p0 != p0) && isInvalid && isInvalid(prev)) {
+                CopyTransform52(prev, world);
+            }
+        } else {
+            auto** cvt = *reinterpret_cast<void***>(collision);
+            using ColFn = void (*)(void*, void*);
+            reinterpret_cast<ColFn>(cvt[0x130 / 8])(collision, updateData);
+        }
+
+        if (sb[0x109] & 0x40u) {
+            sb[0x109] &= static_cast<std::uint8_t>(~0x40u);
+            CopyTransform52(prev, world);
+        }
     }
 
     UpdateWorldDataMatch FindAndVerifyUpdateWorldData(const match::PeImageView& img)
