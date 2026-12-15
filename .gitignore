@@ -1,0 +1,24 @@
+# Build & packaging outputs
+build/
+dist/
+out/
+
+# Local verification logs, screenshots, backups & Nexus publishing files
+assets/
+verification/
+*.bak
+*.log
+*.zip
+.nexus.json
+NEXUS_DESCRIPTION.md
+NEXUS_DESCRIPTION.bbcode.txt
+
+# Visual Studio / IDE / CMake local files
+.vs/
+.vscode/
+CMakeUserPresets.json
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
