@@ -21,6 +21,7 @@ namespace sco::lighting
         std::uintptr_t canAffectRva = 0;
         std::uintptr_t addLightRva = 0;
         std::vector<std::uintptr_t> callSiteRvas;
+        bool vrLayout = false;  // Skyrim VR 1.4.15: BSGeometry shaderProperty at +0x168 (SE/AE +0x128)
         const char* failReason = nullptr;
     };
 
@@ -55,7 +56,8 @@ namespace sco::lighting
         void* geom,
         CanAffectFn canAffect,
         AddLightFn fallbackAddLight,
-        bool runVerification) noexcept;
+        bool runVerification,
+        std::size_t geomShaderPropOffset = 0x128) noexcept;
 
     MatchResult FindAndVerify(const match::PeImageView& img);
     bool Install(const match::PeImageView& img, const Config& cfg);

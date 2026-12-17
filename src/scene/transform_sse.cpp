@@ -16,6 +16,13 @@ namespace sco::scene
         const std::uint32_t* g_renderFrameCounter = nullptr;
         IsInvalidXformFn g_niXformIsInvalid = nullptr;
 
+        // NiAVObject field offsets used by UpdateWorldDataCore. SE/AE defaults; Skyrim VR inserts an
+        // occlusion box at +0xF4, moving flags to 0x10C, lastUpdatedFrameCounter to 0x11C and flags02
+        // to 0x121 (local/world/previousWorld/collision/parent are unchanged). Set from the verified match.
+        std::uint32_t g_offLastFrame = 0x104;
+        std::uint32_t g_offFlags = 0xF4;
+        std::uint32_t g_offFlags02 = 0x109;
+
         // Full-body normalized variants verified across SE 1.5.97, AE 1.6.1170, AE 1.7.104.
         constexpr x64::BodyVariant kUpdateWorldVariants[] = {
             { 0x109u, 0x08E72CA3F7EB30D3ull },  // SE 1.5.97
@@ -23,6 +30,14 @@ namespace sco::scene
         };
         constexpr x64::BodyVariant kUpdateWorldInternalSE[] = {
             { 0x165u, 0x6CDBD4331CBC64FFull },  // SE 1.5.97 out-of-line helper
+        };
+        // Skyrim VR 1.4.15 (from a live-memory dump, 2026-12-16): same instruction stream as SE 1.5.97
+        // with only the NiAVObject offsets above changed (0x104->0x11C, 0x109->0x121, helper 0xF4->0x10C).
+        constexpr x64::BodyVariant kUpdateWorldVariantsVR[] = {
+            { 0x109u, 0xDF03AD66884A73E3ull },  // VR 1.4.15
+        };
+        constexpr x64::BodyVariant kUpdateWorldInternalVR[] = {
+            { 0x165u, 0x2B4E3AFD762657EAull },  // VR 1.4.15 out-of-line helper
         };
         constexpr x64::BodyVariant kTransformMulVariants[] = {
             { 0x0F7u, 0x40DECB7F2560D456ull },  // SE 1.5.97
@@ -111,10 +126,10 @@ namespace sco::scene
         auto* world = reinterpret_cast<float*>(sb + 0x7C);
         auto* prev = reinterpret_cast<float*>(sb + 0xB0);
 
-        if (*reinterpret_cast<const std::uint32_t*>(sb + 0x104) < curFrame ||
+        if (*reinterpret_cast<const std::uint32_t*>(sb + g_offLastFrame) < curFrame ||
             curFrame == 0 ||
             ((*reinterpret_cast<const std::uint32_t*>(static_cast<const std::uint8_t*>(updateData) + 4) >> 1) & 1u) != 0) {
-            *reinterpret_cast<std::uint32_t*>(sb + 0x104) = curFrame;
+            *reinterpret_cast<std::uint32_t*>(sb + g_offLastFrame) = curFrame;
             CopyTransform52(prev, world);
         }
 
@@ -126,7 +141,7 @@ namespace sco::scene
             } else {
                 const auto* parentWorld = reinterpret_cast<const float*>(
                     static_cast<const std::uint8_t*>(parent) + 0x7C);
-                if (((*reinterpret_cast<const std::uint32_t*>(sb + 0xF4) >> 9) & 1u) == 0) {
+                if (((*reinterpret_cast<const std::uint32_t*>(sb + g_offFlags) >> 9) & 1u) == 0) {
                     NiTransformMulSSE(parentWorld, world, reinterpret_cast<const float*>(sb + 0x48));
                 } else {
                     CopyTransform52(world, parentWorld);
@@ -143,8 +158,8 @@ namespace sco::scene
             reinterpret_cast<ColFn>(cvt[0x130 / 8])(collision, updateData);
         }
 
-        if (sb[0x109] & 0x40u) {
-            sb[0x109] &= static_cast<std::uint8_t>(~0x40u);
+        if (sb[g_offFlags02] & 0x40u) {
+            sb[g_offFlags02] &= static_cast<std::uint8_t>(~0x40u);
             CopyTransform52(prev, world);
         }
     }
@@ -173,22 +188,32 @@ namespace sco::scene
             0xD1, 0xE8,
         };
         static constexpr std::uint8_t kFlag109[] = { 0x0F, 0xB6, 0x83, 0x09, 0x01, 0x00, 0x00 };
+        // Skyrim VR: cmp [rbx + 0x11C], ecx and movzx eax, byte ptr [rbx + 0x121].
+        std::int16_t kProloguePatVR[std::size(kProloguePat)];
+        std::copy(std::begin(kProloguePat), std::end(kProloguePat), kProloguePatVR);
+        kProloguePatVR[17] = 0x1C;
+        static constexpr std::uint8_t kFlag121[] = { 0x0F, 0xB6, 0x83, 0x21, 0x01, 0x00, 0x00 };
 
         UpdateWorldDataMatch best{};
         int matches = 0;
+        for (int layout = 0; layout < 2; ++layout) {
+        const bool vr = (layout == 1);
+        const std::int16_t* pat = vr ? kProloguePatVR : kProloguePat;
+        const std::uint8_t* flagBytes = vr ? kFlag121 : kFlag109;
         std::size_t pos = 0;
         while (pos < img.text.size) {
             const std::size_t off = match::FindMaskedPattern(
-                img.text.data, img.text.size, pos, img.text.size, kProloguePat, std::size(kProloguePat));
+                img.text.data, img.text.size, pos, img.text.size, pat, std::size(kProloguePat));
             if (off == match::kNotFound) break;
             pos = off + 1;
 
             const std::uintptr_t fnRva = img.text.rva + off;
             std::size_t fnLen = 0;
             const std::uint8_t* fn = match::GetCheckedFunctionSpan(img, fnRva, fnLen);
-            if (!fn || !x64::VerifyNormalizedBody(fn, fnLen, kUpdateWorldVariants)) continue;
+            if (!fn || !(vr ? x64::VerifyNormalizedBody(fn, fnLen, kUpdateWorldVariantsVR)
+                            : x64::VerifyNormalizedBody(fn, fnLen, kUpdateWorldVariants))) continue;
 
-            const std::size_t flagOff = match::FindBytes(fn, fnLen, 0x60, fnLen, kFlag109, sizeof(kFlag109));
+            const std::size_t flagOff = match::FindBytes(fn, fnLen, 0x60, fnLen, flagBytes, sizeof(kFlag109));
             if (flagOff == match::kNotFound) continue;
 
             const std::uintptr_t frameCounterRva = match::DecodeRel32(fnRva + 0x0F, fn + 0x0B);
@@ -208,7 +233,8 @@ namespace sco::scene
                 const std::uintptr_t helpRva = calls[0].targetRva;
                 std::size_t helpLen = 0;
                 const std::uint8_t* helpFn = match::GetCheckedFunctionSpan(img, helpRva, helpLen);
-                if (!helpFn || !x64::VerifyNormalizedBody(helpFn, helpLen, kUpdateWorldInternalSE)) continue;
+                if (!helpFn || !(vr ? x64::VerifyNormalizedBody(helpFn, helpLen, kUpdateWorldInternalVR)
+                                    : x64::VerifyNormalizedBody(helpFn, helpLen, kUpdateWorldInternalSE))) continue;
                 const auto hCalls = match::CollectDirectCalls(
                     helpFn, helpRva, helpLen, img.text.rva, img.text.size, nullptr);
                 if (hCalls.size() != 2) continue;
@@ -217,6 +243,7 @@ namespace sco::scene
             } else {
                 continue;
             }
+            if (vr && calls.size() != 1) continue;
 
             if (!VerifyTransformMulBody(img, mulRva)) continue;
             if (!match::InRange(isInvRva, img.text.rva, img.text.size)) continue;
@@ -226,7 +253,9 @@ namespace sco::scene
             best.transformMulRva = mulRva;
             best.isInvalidRva = isInvRva;
             best.frameCounterRva = frameCounterRva;
+            best.vrLayout = vr;
             ++matches;
+        }
         }
 
         if (matches != 1 || !best.found) {
@@ -278,6 +307,12 @@ namespace sco::scene
         }
 
         if (cfg.updateWorldDataSSE) {
+            if (m.vrLayout) {
+                g_offLastFrame = 0x11C;
+                g_offFlags = 0x10C;
+                g_offFlags02 = 0x121;
+                Log("[NiAVObjectUpdateWorldDataSSE] Skyrim VR NiAVObject layout (frame 0x11C, flags 0x10C, flags02 0x121)");
+            }
             g_renderFrameCounter = reinterpret_cast<const std::uint32_t*>(base + m.frameCounterRva);
             g_niXformIsInvalid = reinterpret_cast<IsInvalidXformFn>(base + m.isInvalidRva);
             if (hook::InstallPrologueReplace(

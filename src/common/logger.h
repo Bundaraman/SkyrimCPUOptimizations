@@ -24,7 +24,8 @@ namespace sco
             if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
                 const bool isGog = skse::IsGogRuntimeSubversion(runtimeVersion) ||
                                    (GetModuleHandleW(L"Galaxy64.dll") != nullptr);
-                const wchar_t* gameFolder = isGog ? L"Skyrim Special Edition GOG" : L"Skyrim Special Edition";
+                const bool isVR = skse::IsVRRuntime(runtimeVersion) || (GetModuleHandleW(L"SkyrimVR.exe") != nullptr);
+                const wchar_t* gameFolder = isVR ? L"Skyrim VR" : (isGog ? L"Skyrim Special Edition GOG" : L"Skyrim Special Edition");
                 const std::wstring myGames = std::wstring(docs) + L"\\My Games";
                 const std::wstring gameDir = myGames + L"\\" + gameFolder;
                 const std::wstring skseDir = gameDir + L"\\SKSE";

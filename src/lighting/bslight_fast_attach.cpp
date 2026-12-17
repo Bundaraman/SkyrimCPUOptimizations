@@ -39,6 +39,15 @@ namespace sco::lighting
             { 0x164u, 0x64CBB29D37C0A3F5ull },  // SE 1.5.97
             { 0x24Bu, 0xC8E8451214CB69E1ull },  // AE 1.6.1170 / 1.7.104
         };
+        // Skyrim VR 1.4.15 BSLight::AddGeometry (+0x1362C60). Proven = the SE 1.5.97 body with only BSGeometry
+        // shaderProperty 0x128 -> 0x168 and one TLS field immediate 0x2A08 -> 0x2A10 (the init-guard epoch the
+        // replacement never touches): with those two rewritten the body hashes to exactly 64CBB29D37C0A3F5, and
+        // that pair was the single solution in a 2^48 search of both TLS immediates. AddLight and the
+        // CanLightAffectGeom leaf are byte-identical to SE. On Community Shaders VR installs the CanLightAffectGeom
+        // call inside AddGeometry is redirected, so AddGeometry is no longer a caller of the leaf -> no match.
+        constexpr x64::BodyVariant kAddGeomVariantsVR[] = {
+            { 0x164u, 0x090DBD0F36E179EDull },  // VR 1.4.15
+        };
         constexpr x64::BodyVariant kAddLightVariants[] = {
             { 0x16Cu, 0x2DEEDD29F152301Dull },  // SE 1.5.97
             { 0x162u, 0x683AC68E682718FAull },  // AE 1.6.1170 / 1.7.104
@@ -63,6 +72,7 @@ namespace sco::lighting
         };
 
         AddGeometryFn g_origAddGeometry = nullptr;
+        std::size_t g_geomShaderPropOff = 0x128;
         CanAffectFn g_canAffect = nullptr;
         AddLightFn g_origAddLight = nullptr;
         Config g_cfg{};
@@ -87,7 +97,7 @@ namespace sco::lighting
             const std::uint64_t nextHit = g_stats.fastHits.load(std::memory_order_relaxed) + 1;
             const bool runCheck = verify::ShouldSample(nextHit, g_cfg.audit);
             const LightAttachOutcome res = TryFastAttachLight(
-                light, geom, g_canAffect, g_origAddLight, runCheck);
+                light, geom, g_canAffect, g_origAddLight, runCheck, g_geomShaderPropOff);
 
             if (res.verified) {
                 g_stats.checks.fetch_add(1, std::memory_order_relaxed);
@@ -164,11 +174,12 @@ namespace sco::lighting
         void* geom,
         CanAffectFn canAffect,
         AddLightFn fallbackAddLight,
-        bool runVerification) noexcept
+        bool runVerification,
+        std::size_t geomShaderPropOffset) noexcept
     {
         LightAttachOutcome out{};
         auto* geomBytes = static_cast<std::uint8_t*>(geom);
-        void* shaderProp = *reinterpret_cast<void**>(geomBytes + 0x128);
+        void* shaderProp = *reinterpret_cast<void**>(geomBytes + geomShaderPropOffset);
         if (!shaderProp) {
             out.kind = LightAttachOutcome::Kind::NoProp;
             return out;
@@ -279,7 +290,12 @@ namespace sco::lighting
         for (const std::uintptr_t fnRva : callerFns) {
             std::size_t fnLen = 0;
             const std::uint8_t* fn = match::GetCheckedFunctionSpan(img, fnRva, fnLen);
-            if (!fn || !x64::VerifyNormalizedBody(fn, fnLen, kAddGeomVariants)) continue;
+            if (!fn) continue;
+            bool isVR = false;
+            if (!x64::VerifyNormalizedBody(fn, fnLen, kAddGeomVariants)) {
+                if (!x64::VerifyNormalizedBody(fn, fnLen, kAddGeomVariantsVR)) continue;
+                isVR = true;
+            }
             if (std::memcmp(fn, kAddGeomPrologue, sizeof(kAddGeomPrologue)) != 0) continue;
 
             const auto calls = match::CollectDirectCalls(
@@ -301,6 +317,7 @@ namespace sco::lighting
             if (foundAL != 0) {
                 addGeomRva = fnRva;
                 addLightRva = foundAL;
+                res.vrLayout = isVR;
                 ++matches;
             }
         }
@@ -343,6 +360,7 @@ namespace sco::lighting
         g_origAddGeometry = reinterpret_cast<AddGeometryFn>(base + m.addGeometryRva);
         g_canAffect = reinterpret_cast<CanAffectFn>(base + m.canAffectRva);
         g_origAddLight = reinterpret_cast<AddLightFn>(base + m.addLightRva);
+        g_geomShaderPropOff = m.vrLayout ? 0x168u : 0x128u;
         g_enabled.store(true, std::memory_order_release);
 
         std::uint8_t* stub = hook::GlobalPool().WriteAbsJumpStub(
@@ -366,8 +384,8 @@ namespace sco::lighting
         }
 
         g_installed.store(true, std::memory_order_release);
-        Log("[BSLightFastAttach] installed on %zu / %zu call sites (fn=+0x%llX, canAffect=+0x%llX, addLight=+0x%llX)",
-            installed, m.callSiteRvas.size(),
+        Log("[BSLightFastAttach] installed on %zu / %zu call sites%s (fn=+0x%llX, canAffect=+0x%llX, addLight=+0x%llX)",
+            installed, m.callSiteRvas.size(), m.vrLayout ? " (VR layout)" : "",
             static_cast<unsigned long long>(m.addGeometryRva),
             static_cast<unsigned long long>(m.canAffectRva),
             static_cast<unsigned long long>(m.addLightRva));

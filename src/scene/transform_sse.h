@@ -26,6 +26,7 @@ namespace sco::scene
         std::uintptr_t transformMulRva = 0;
         std::uintptr_t isInvalidRva = 0;
         std::uintptr_t frameCounterRva = 0;
+        bool vrLayout = false;  // Skyrim VR NiAVObject offsets (see transform_sse.cpp)
         const char* failReason = nullptr;
     };
 

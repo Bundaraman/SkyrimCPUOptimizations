@@ -28,6 +28,9 @@ namespace sco::render
             0x48, 0x83, 0xEC, 0x40,
         };
         constexpr std::uint8_t kCmp4MB[] = { 0x81, 0xFD, 0x00, 0x00, 0x40, 0x00 };
+        // Skyrim VR 1.4.15 sizes each of the 3 dynamic VB ring buffers at 16 MB (SE/AE: 4 MB). Same rotation
+        // logic (end query, wait for GPU, Map NO_OVERWRITE), so a same-frame/same-buffer/no-wrap hit stays valid.
+        constexpr std::uint8_t kCmp16MB[] = { 0x81, 0xFD, 0x00, 0x00, 0x00, 0x01 };
         constexpr std::uint8_t kCmp3Bufs[] = { 0x83, 0xFB, 0x03 };
 
         // Full-body normalized variants for MapDynVB across SE 1.5.97, AE 1.6.1170, AE 1.7.104.
@@ -35,6 +38,7 @@ namespace sco::render
             { 0x137u, 0xE7582F42251F11B6ull },  // SE 1.5.97
             { 0x137u, 0xBA7F498A66DA8B6Aull },  // AE 1.6.1170
             { 0x137u, 0x06DEC6BA6A427342ull },  // AE 1.7.104
+            { 0x137u, 0xD89478B247795A02ull },  // VR 1.4.15 (16 MB rings; upload block at +0x1349C86 is SE-shaped, dataSize at +0x1B0)
         };
 
         constexpr std::uint8_t kMemcpyArgsSE[] = {
@@ -428,7 +432,10 @@ namespace sco::render
             if (std::memcmp(fn, kMapDynVBPrologue, sizeof(kMapDynVBPrologue)) != 0) continue;
             if (fn[0x16] != 0x8B || fn[0x17] != 0x3D) continue;
             if (fn[0x23] != 0x8B || fn[0x24] != 0x1D) continue;
-            if (match::FindBytes(fn, entryLen, 0x28, entryLen, kCmp4MB, sizeof(kCmp4MB)) == match::kNotFound) continue;
+            if (match::FindBytes(fn, entryLen, 0x28, entryLen, kCmp4MB, sizeof(kCmp4MB)) == match::kNotFound &&
+                match::FindBytes(fn, entryLen, 0x28, entryLen, kCmp16MB, sizeof(kCmp16MB)) == match::kNotFound) {
+                continue;
+            }
             if (match::FindBytes(fn, entryLen, 0x50, entryLen, kCmp3Bufs, sizeof(kCmp3Bufs)) == match::kNotFound) continue;
 
             const std::uintptr_t offRva = match::DecodeRel32(rf.beginRva + 0x1Cu, fn + 0x18u);

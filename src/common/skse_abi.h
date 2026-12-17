@@ -99,9 +99,18 @@ namespace sco::skse
         return ((major & 0xFFu) << 24) | ((minor & 0xFFu) << 16) | ((patch & 0xFFu) << 8) | (build & 0xFFu);
     }
 
+    // Skyrim VR 1.4.15 as reported by SKSEVR 2.0.12 ("SKSEVR runtime: initialize (version = 2.0.12 010400F1 ...)").
+    // Its low nibble is 1, so it must be excluded before the GOG sub-version test below.
+    inline constexpr std::uint32_t kRuntime_VR_1_4_15 = 0x010400F1u;
+
+    constexpr bool IsVRRuntime(std::uint32_t runtimeVersion) noexcept
+    {
+        return runtimeVersion == kRuntime_VR_1_4_15;
+    }
+
     constexpr bool IsGogRuntimeSubversion(std::uint32_t runtimeVersion) noexcept
     {
-        return (runtimeVersion & 0xFu) == 1u;
+        return !IsVRRuntime(runtimeVersion) && (runtimeVersion & 0xFu) == 1u;
     }
 
     inline constexpr std::uint32_t kRuntime_1_5_97 = MakeRuntimeVersion(1, 5, 97, 0);
@@ -110,10 +119,10 @@ namespace sco::skse
 
     constexpr bool IsSupportedRuntimeVersion(std::uint32_t runtimeVersion) noexcept
     {
-        return runtimeVersion == kRuntime_1_5_97 ||
+        return runtimeVersion == kRuntime_1_5_97 || IsVRRuntime(runtimeVersion) ||
                (runtimeVersion >= kRuntime_1_6_0 && runtimeVersion < kRuntime_1_8_0);
     }
 
     inline constexpr std::uint32_t kPluginVersion = MakePluginVersion(1, 0, 1, 0);
-    inline constexpr const char* kPluginVersionString = "1.0.1";
+    inline constexpr const char* kPluginVersionString = "1.0.1-vrprep";
 }  // namespace sco::skse
