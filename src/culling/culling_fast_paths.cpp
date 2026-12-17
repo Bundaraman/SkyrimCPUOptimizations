@@ -41,7 +41,6 @@ namespace sco::culling
         constexpr x64::BodyVariant kCullQueuePushVariantsVR[] = {
             { 0x0C2u, 0x90738A56CB6C8DE8ull },  // VR 1.4.15 lock-free queue push (mask 0x1FFF)
         };
-        VoidFn1 g_vrQueueInitOrig = nullptr;
 
         constexpr x64::BodyVariant kTestFrustumVariants[] = {
             { 0x0A3u, 0xF1B26FBC0FD31D44ull },  // SE 1.5.97
@@ -53,8 +52,8 @@ namespace sco::culling
         };
         // Skyrim VR 1.4.15 BSCullingProcess::Process (+0xCBFC60). Proven = the SE 1.5.97 body with only
         // obj flags 0xF4 -> 0x10C (x2) and the OnVisible vcall 0x1A0 -> 0x1A8 (rewriting those back gives
-        // exactly 9D5303388B8A2BFF). No VR-only work in the body. Another plugin's vcall guard at +0xC4
-        // (seen on CSX installs) changes the body hash, so the hook then refuses.
+        // exactly 9D5303388B8A2BFF). No VR-only work in the body. Engine Fixes VR's vcall guard at +0xC4
+        // (bCullingFreedObjectCrash) changes the body hash, so the hook then refuses.
         constexpr x64::BodyVariant kNiCullProcessVariantsVR[] = {
             { 0x108u, 0x5D344D492B1F8CADull },  // VR 1.4.15
         };
@@ -503,7 +502,6 @@ namespace sco::culling
             if (!m.found) {
                 Log("[BSCullingProcessFastCtor] skipped: %s", m.failReason ? m.failReason : "match failed");
             } else if (m.vrLayout) {
-                g_vrQueueInitOrig = reinterpret_cast<VoidFn1>(base + m.vrQueueCtorRva);
                 std::uint8_t* stub = hook::GlobalPool().WriteAbsJumpStub(
                     base + m.vrQueueCallSiteRva, reinterpret_cast<const void*>(&Hook_CullQueueInitVR));
                 if (stub && hook::PatchDirectCallSiteWithStub(

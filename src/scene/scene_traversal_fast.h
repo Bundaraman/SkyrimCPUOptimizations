@@ -20,7 +20,7 @@ namespace sco::scene
         std::uintptr_t rttiSkipRva = 0;
         std::uintptr_t dispatchTableRva = 0;
         // Skyrim VR 1.4.15: VR collector == SE collector with VR NiAVObject/NiNode/BSGeometry offsets. Its
-        // RegisterObject callee is VR-specific (stereo queue) and is patched by other plugins here, so the VR
+        // RegisterObject callee is VR-specific (stereo queue) and may be patched by other plugins, so the VR
         // hook keeps calling it out of line and only removes the 3 redundant AsGeometry vcalls per child.
         bool vrLayout = false;
         std::uintptr_t registerObjectRva = 0;

@@ -47,7 +47,8 @@ namespace
     // NiNode children 0x118/0x122->0x140/0x14A, BSGeometry properties 0x128..0x150->0x168..0x190,
     // NiAVObject vfuncs >= 0x26 shifted +1 by VR's extra ApplyLocalTransformToWorld), the matcher
     // reports the VR layout and the hook installs a VR-offset replacement.
-    // The four VR hooks whose spots Community Shaders VR / CSX also hooks refuse while its DLL is loaded.
+    // Community Shaders VR / CSX hooks three of these spots; NiCullProcessFastSSE is grouped with them because
+    // Engine Fixes VR guards a call inside its target. All four refuse while CommunityShaders.dll is loaded.
     void RefuseVRSpotsOwnedByCommunityShaders(const char* phase)
     {
         if (!(g_cfg.shaders.enabled || g_cfg.lighting.enabled || g_cfg.cullFast.niCullProcessSSE ||
@@ -56,7 +57,7 @@ namespace
         }
         if (!GetModuleHandleW(L"CommunityShaders.dll")) return;
         sco::Log("[VR] CommunityShaders.dll is loaded (%s): ShaderLookupCache, BSLightFastAttach, NiCullProcessFastSSE and "
-                 "NiNodeOnVisiblePrefetch refuse; it hooks the same four spots on VR",
+                 "NiNodeOnVisiblePrefetch stay off",
                  phase);
         g_cfg.shaders.enabled = false;
         g_cfg.lighting.enabled = false;
@@ -73,23 +74,22 @@ namespace
         g_cfg.occPlane.enabled = g_cfg.occPlane.enabled && sco::ini::ReadBool(iniPath, L"VR", L"OcclusionPlaneCache", true);
         g_cfg.cullFast.fastFrustumCull = g_cfg.cullFast.fastFrustumCull && sco::ini::ReadBool(iniPath, L"VR", L"FastFrustumCull", true);
         // Ported: VR body proven identical to SE 1.5.97 except NiAVObject offsets 0x104/0x109/0xF4 ->
-        // 0x11C/0x121/0x10C, which transform_sse.cpp now selects from the matched layout. Off by
-        // default until an in-game A/B confirms it.
-        g_cfg.transform.updateWorldDataSSE = g_cfg.transform.updateWorldDataSSE && sco::ini::ReadBool(iniPath, L"VR", L"NiAVObjectUpdateWorldDataSSE", false);
+        // 0x11C/0x121/0x10C, which transform_sse.cpp now selects from the matched layout.
+        g_cfg.transform.updateWorldDataSSE = g_cfg.transform.updateWorldDataSSE && sco::ini::ReadBool(iniPath, L"VR", L"NiAVObjectUpdateWorldDataSSE", true);
 
-        // VR-specific rewrites (2026-12-16), each verified against exact VR body hashes; off by default
-        // until an in-game A/B confirms them:
+        // VR-specific rewrites (2026-12-16), each verified against exact VR body hashes:
         //  - BSCullingProcessFastCtor: redirects only the ctor's out-of-line free-queue init (VR +0xD9AC90).
         //  - FastGeometryCollector: VR collector minus 3 redundant AsGeometry vcalls; RegisterObject called as-is.
         //  - DynamicVBFrameCache: VR MapDynVB variant (16 MB rings); upload block + audit unchanged.
-        g_cfg.cullFast.fastCullCtor = g_cfg.cullFast.fastCullCtor && sco::ini::ReadBool(iniPath, L"VR", L"BSCullingProcessFastCtor", false);
-        g_cfg.traversal.fastGeomCollector = g_cfg.traversal.fastGeomCollector && sco::ini::ReadBool(iniPath, L"VR", L"FastGeometryCollector", false);
-        g_cfg.dynVB.enabled = g_cfg.dynVB.enabled && sco::ini::ReadBool(iniPath, L"VR", L"DynamicVBFrameCache", false);
+        g_cfg.cullFast.fastCullCtor = g_cfg.cullFast.fastCullCtor && sco::ini::ReadBool(iniPath, L"VR", L"BSCullingProcessFastCtor", true);
+        g_cfg.traversal.fastGeomCollector = g_cfg.traversal.fastGeomCollector && sco::ini::ReadBool(iniPath, L"VR", L"FastGeometryCollector", true);
+        g_cfg.dynVB.enabled = g_cfg.dynVB.enabled && sco::ini::ReadBool(iniPath, L"VR", L"DynamicVBFrameCache", true);
 
-        // Ported 2026-12-16, OFF by default. On VR installs with Community Shaders VR / CSX, all four spots are
+        // Ported 2026-12-16, OFF by default. On VR installs with Community Shaders VR / CSX, three spots are
         // already hooked by CommunityShaders.dll: the BSShader::SetShader prologue (+0x1365A70), the
-        // NiNode::OnVisible prologue (+0xC9E0D0), the CanLightAffectGeom call inside BSLight::AddGeometry
-        // (+0x1362D17), and a vcall guard inside BSCullingProcess::Process (+0xCBFD24). Each hook verifies the
+        // NiNode::OnVisible prologue (+0xC9E0D0) and the CanLightAffectGeom call inside BSLight::AddGeometry
+        // (+0x1362D17). The fourth, the OnVisible vcall inside BSCullingProcess::Process (+0xCBFD24), is guarded
+        // by Engine Fixes VR (bCullingFreedObjectCrash). Each hook verifies the
         // whole VR body first and refuses if anything patched it. On top of that they refuse while
         // CommunityShaders.dll is loaded: a plugin that hooks one of these spots AFTER us would otherwise be
         // silently bypassed by the replacement.
